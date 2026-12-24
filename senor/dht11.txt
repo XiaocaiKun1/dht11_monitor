@@ -1,0 +1,28 @@
+对于dht11最好还是不要使用中断，因为Linux系统并不是实时操作系统，所以会丢失部分中断，导致数据解析失败，所以采用轮询的方式来进行处理。
+
+要使用设备树的话，需要先写platform_driver结构体，定义probe，remove和driver，对于driver可以定义里面的name 和of_match_table。
+of_match_table需要定义一个数组of_device_id。
+
+需要先写一下init和exit函数，对于init，要先注册一个chrdev然后class_create，同时还要注册platform_driver_register
+exit直接对应注销就行。
+
+对于probe，需要获取设备树中的信息，比如pin,同时device_create
+
+然后写file_operation结构体，向上层提供接口函数，read什么的
+
+修改设备树节点，加入我们的dht11的设备节点dht11 {  /* for imx6ull */
+        compatible = "100ask,dht11";
+        gpios = <&gpio4 19 GPIO_ACTIVE_HIGH>;
+    };
+重新编译设备树：book@100ask:~/100ask_imx6ull-sdk/Linux-4.9.88$ make dtbs
+编写过程中遇到的问题：
+
+1. 排查读数持续为零
+
+测试程序每次都检查 read() 是否返回 4 字节，因此打印 0.0 时，用户态确实收到了四个零字节。全零帧的校验和也是零，所以仅靠加法校验不能发现这类错误。
+
+初始版本通过循环次数估算数据高电平的持续时间，再用 us > 40 判断数据位。循环中还包含 GPIO 读取和其他指令，循环次数不等于实际微秒数，位判定可能出错。
+
+2. 调整数据位采样方法
+
+修改 read_byte() 后，程序检测到数据位高电平开始时等待约 40 μs，再读取 GPIO 电平。DHT11 的 0 位高电平约 26～28 μs，1 位约 70 μs，因此这个采样点通常能区分两种数据位。修改后读数可以正常显示。仍需通过连续采样和校验结果确认稳定性。

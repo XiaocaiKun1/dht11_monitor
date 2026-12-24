@@ -1,0 +1,18 @@
+# Build outputs
+*.o
+*.d
+*.ko
+*.mod
+*.mod.c
+*.order
+*.symvers
+built-in.o
+dht11_monitor
+mqtt_test
+
+# Runtime data
+*.csv
+
+# Personal handoff notes
+嵌入式实习准备_个人背景与指导需求.md
+IMX6ULL温湿度监测终端_项目交接说明.md

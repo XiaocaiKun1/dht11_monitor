@@ -1,0 +1,15 @@
+SDK_OUTPUT ?= $(HOME)/100ask_imx6ull-sdk/Buildroot_2020.02.x/output
+TOOLCHAIN := arm-buildroot-linux-gnueabihf
+CC := $(SDK_OUTPUT)/host/bin/$(TOOLCHAIN)-gcc
+SYSROOT := $(SDK_OUTPUT)/host/$(TOOLCHAIN)/sysroot
+
+CFLAGS ?= -Wall -Wextra -O2 -g
+
+.PHONY: all clean
+all: mqtt_test
+
+mqtt_test: mqtt_test.c Makefile.mqtt
+	"$(CC)" --sysroot="$(SYSROOT)" $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< -lmosquitto $(LDLIBS)
+
+clean:
+	$(RM) mqtt_test
