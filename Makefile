@@ -16,8 +16,9 @@ export STRIP OBJCOPY OBJDUMP
 
 CFLAGS := -Wall -O2 -g
 CFLAGS += -I $(shell pwd)/include
+CFLAGS += -pthread
 
-LDFLAGS := -lmosquitto
+LDFLAGS := -lmosquitto -pthread
 
 export CFLAGS LDFLAGS
 

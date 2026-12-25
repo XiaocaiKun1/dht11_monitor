@@ -4,13 +4,75 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <time.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <string.h>
+
+typedef struct upload_data{
+    char timestamp[20];
+    struct sensor_sample sample;
+    char status[16];
+} upload_data_t;
+static atomic_bool stop_requested = false;
+//两个线程通过环形缓冲区来传递数据
+static upload_data_t data;//先测试多线程
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+
+//初始化函数
+static int init(void);
+//dht11数据采集线程
+static void *sensor_thread(void *arg);
+//上传线程
+static void *upload_thread(void *arg);
+//回收资源
+static void cleanup(void);
 
 int main(void)
+{
+    if(init())
+    {
+        return -1;
+    }
+
+    pthread_t sensor_tid, upload_tid;
+    int ret;
+    //创建两个线程
+    ret = pthread_create(&sensor_tid, NULL, sensor_thread, NULL);
+    if(ret != 0)
+    {
+        fprintf(stderr, "Failed to create sensor thread: %s\n",
+                strerror(ret));
+        cleanup();
+        return -1;
+    }
+    ret = pthread_create(&upload_tid, NULL, upload_thread, NULL);
+    if(ret != 0)
+    {
+        fprintf(stderr, "Failed to create upload thread: %s\n",
+                strerror(ret));
+        atomic_store(&stop_requested, true);
+        pthread_join(sensor_tid, NULL);
+        cleanup();
+        return -1;
+    }
+
+    //等待线程结束
+    pthread_join(sensor_tid, NULL);
+    pthread_join(upload_tid, NULL);
+    
+    //关闭文件
+    cleanup();
+    return 0;
+}
+
+//初始化函数
+static int init(void)
 {
     //先把路径和设备名都自己写进去
     const char *device_path = "/dev/mydht11";
     const char *store_path = "data.csv";
-
+   
     //打开传感器设备
     if(sensor_open(device_path) < 0)
     {
@@ -34,9 +96,14 @@ int main(void)
         sensor_close();
         return -1;
     }
+    return 0;
+}
 
+//dht11数据采集线程
+static void *sensor_thread(void *arg)
+{
     unsigned long sequence = 0;
-    while(1)
+    while(!atomic_load(&stop_requested))
     {
         time_t now = time(NULL);
         struct tm local_time;
@@ -46,13 +113,12 @@ int main(void)
                     &local_time) == 0)
         {
             fprintf(stderr, "Failed to get or format current time\n");
-            uploader_close();
-            store_close();
-            sensor_close();
-            return 1;
+            atomic_store(&stop_requested, true);
+            return NULL;
         }
 
         struct sensor_sample sample;
+        //读取传感器数据
         if(sensor_read(&sample) < 0)
         {
             fprintf(stderr, "Failed to read from dht11 device\n");
@@ -64,10 +130,8 @@ int main(void)
             if(store_append(sequence, timestamp, &sample, "read_error") < 0)
             {
                 perror("Failed to write read error to store file");
-                uploader_close();
-                store_close();
-                sensor_close();
-                return 1;
+                atomic_store(&stop_requested, true);
+                return NULL;
             }
         }
         else
@@ -83,33 +147,57 @@ int main(void)
             if(store_append(sequence, timestamp, &sample, status) < 0)
             {
                 perror("Failed to write to store file");
-                uploader_close();
-                store_close();
-                sensor_close();
-                return 1;
+                atomic_store(&stop_requested, true);
+                return NULL;
             }
 
-            //将数据上传到服务器
-            char payload[256];
-            snprintf(payload, sizeof(payload),
-                     "{\"timestamp\": \"%s\", \"temperature\": %d.%2d, \"humidity\": %d.%2d, \"status\": \"%s\"}",
-                     timestamp,
-                     sample.temperature_integer,
-                     sample.temperature_decimal,
-                     sample.humidity_integer,
-                     sample.humidity_decimal,
-                     status);
-            if(uploader_publish(payload) < 0)
-            {
-                fprintf(stderr, "Failed to publish data to server\n");
-            }
+            //将数据传递到环形缓冲区
+            pthread_mutex_lock(&mutex);
+            data.timestamp[0] = '\0';
+            strncat(data.timestamp, timestamp, sizeof(data.timestamp) - 1);
+            data.sample = sample;
+            data.status[0] = '\0';
+            strncat(data.status, status, sizeof(data.status) - 1);
+            pthread_mutex_unlock(&mutex);
         }
         sequence++;
         sleep(2);
     }
-    //关闭文件
+    return NULL;
+}
+
+//上传线程
+static void *upload_thread(void *arg)
+{
+    char payload[256];
+    sleep(2);
+    while(!atomic_load(&stop_requested))
+    {
+        //从环形缓冲区读取数据并上传到服务器
+        pthread_mutex_lock(&mutex);
+        snprintf(payload, sizeof(payload),
+                    "{\"timestamp\": \"%s\", \"temperature\": %d.%d, \"humidity\": %d.%d, \"status\": \"%s\"}",
+                    data.timestamp,
+                    data.sample.temperature_integer,
+                    data.sample.temperature_decimal,
+                    data.sample.humidity_integer,
+                    data.sample.humidity_decimal,
+                    data.status);
+        pthread_mutex_unlock(&mutex);
+        if(uploader_publish(payload) < 0)
+        {
+            fprintf(stderr, "Failed to publish data to server\n");
+        }
+        sleep(2);//还没实现环形缓冲区，所以需要休眠
+    }
+    return NULL;
+}
+
+
+static void cleanup(void)
+{
     store_close();
     sensor_close();
     uploader_close();
-    return 0;
+    pthread_mutex_destroy(&mutex);
 }
