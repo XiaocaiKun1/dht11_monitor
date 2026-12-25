@@ -9,15 +9,26 @@
 #include <stdbool.h>
 #include <string.h>
 
+#define BUFFER_SIZE 10
+
 typedef struct upload_data{
     char timestamp[20];
     struct sensor_sample sample;
     char status[16];
 } upload_data_t;
+
 static atomic_bool stop_requested = false;
-//两个线程通过环形缓冲区来传递数据
-static upload_data_t data;//先测试多线程
+
+//采集线程写入环形缓冲区，上传线程按顺序取出记录
+static upload_data_t data_buffer[BUFFER_SIZE];
+static int head, tail;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+
+//以下队列函数由调用方持有 mutex 时调用
+static void push(const upload_data_t data);
+static int is_empty(void);
+static void pop(upload_data_t *data);
+static int is_full(void);
 
 //初始化函数
 static int init(void);
@@ -64,6 +75,26 @@ int main(void)
     //关闭文件
     cleanup();
     return 0;
+}
+
+//以下队列操作在 mutex 保护下执行
+static void push(const upload_data_t data)
+{
+    data_buffer[head] = data;
+    head = (head + 1) % BUFFER_SIZE;
+}
+static int is_empty(void)
+{
+    return (head == tail);
+}
+static void pop(upload_data_t *data)
+{
+    *data = data_buffer[tail];
+    tail = (tail + 1) % BUFFER_SIZE;
+}
+static int is_full(void)
+{
+    return ((head + 1) % BUFFER_SIZE == tail);
 }
 
 //初始化函数
@@ -151,14 +182,17 @@ static void *sensor_thread(void *arg)
                 return NULL;
             }
 
-            //将数据传递到环形缓冲区
-            pthread_mutex_lock(&mutex);
-            data.timestamp[0] = '\0';
-            strncat(data.timestamp, timestamp, sizeof(data.timestamp) - 1);
+            //准备一条待上传记录
+            upload_data_t data;
+            strncpy(data.timestamp, timestamp, sizeof(data.timestamp));
             data.sample = sample;
-            data.status[0] = '\0';
-            strncat(data.status, status, sizeof(data.status) - 1);
+            strncpy(data.status, status, sizeof(data.status));
+
+            pthread_mutex_lock(&mutex);
+            if(!is_full())
+                push(data);
             pthread_mutex_unlock(&mutex);
+            
         }
         sequence++;
         sleep(2);
@@ -173,8 +207,21 @@ static void *upload_thread(void *arg)
     sleep(2);
     while(!atomic_load(&stop_requested))
     {
-        //从环形缓冲区读取数据并上传到服务器
+        //从环形缓冲区取出一条记录，解锁后再发布
+        upload_data_t data;
         pthread_mutex_lock(&mutex);
+        if(is_empty())
+        {
+            pthread_mutex_unlock(&mutex);
+            //队列暂时为空时短暂等待后重新检查
+            sleep(1);
+            continue;
+        }
+
+        //从环形缓冲区读取数据
+        pop(&data);
+        pthread_mutex_unlock(&mutex);
+
         snprintf(payload, sizeof(payload),
                     "{\"timestamp\": \"%s\", \"temperature\": %d.%d, \"humidity\": %d.%d, \"status\": \"%s\"}",
                     data.timestamp,
@@ -183,12 +230,11 @@ static void *upload_thread(void *arg)
                     data.sample.humidity_integer,
                     data.sample.humidity_decimal,
                     data.status);
-        pthread_mutex_unlock(&mutex);
+        
         if(uploader_publish(payload) < 0)
         {
             fprintf(stderr, "Failed to publish data to server\n");
         }
-        sleep(2);//还没实现环形缓冲区，所以需要休眠
     }
     return NULL;
 }
@@ -196,6 +242,7 @@ static void *upload_thread(void *arg)
 
 static void cleanup(void)
 {
+    //资源由 main 在两个线程退出后统一释放
     store_close();
     sensor_close();
     uploader_close();
