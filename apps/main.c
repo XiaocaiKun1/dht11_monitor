@@ -203,38 +203,76 @@ static void *sensor_thread(void *arg)
 //上传线程
 static void *upload_thread(void *arg)
 {
-    char payload[256];
-    sleep(2);
+    int mqtt_connected = 0;
     while(!atomic_load(&stop_requested))
     {
-        //从环形缓冲区取出一条记录，解锁后再发布
-        upload_data_t data;
-        pthread_mutex_lock(&mutex);
-        if(is_empty())
+        if(uploader_connect() < 0)
         {
-            pthread_mutex_unlock(&mutex);
-            //队列暂时为空时短暂等待后重新检查
             sleep(1);
             continue;
         }
-
-        //从环形缓冲区读取数据
-        pop(&data);
-        pthread_mutex_unlock(&mutex);
-
-        snprintf(payload, sizeof(payload),
-                    "{\"timestamp\": \"%s\", \"temperature\": %d.%d, \"humidity\": %d.%d, \"status\": \"%s\"}",
-                    data.timestamp,
-                    data.sample.temperature_integer,
-                    data.sample.temperature_decimal,
-                    data.sample.humidity_integer,
-                    data.sample.humidity_decimal,
-                    data.status);
-        
-        if(uploader_publish(payload) < 0)
+        else
         {
-            fprintf(stderr, "Failed to publish data to server\n");
+            mqtt_connected = 1;
+            break;
         }
+    }
+    
+    //加入标志位，判断是否需要重新连接
+    while(!atomic_load(&stop_requested))
+    {
+        if(mqtt_connected)
+        {
+            //连接成功，上传数据
+            //上传失败，mqtt_connected=false
+            char payload[256];
+            //从环形缓冲区取出一条记录，解锁后再发布
+            upload_data_t data;
+            pthread_mutex_lock(&mutex);
+            if(is_empty())
+            {
+                pthread_mutex_unlock(&mutex);
+                //队列暂时为空时短暂等待后重新检查
+                sleep(1);
+                if(uploader_loop() < 0)
+                {
+                    fprintf(stderr, "Failed to reconnect to MQTT broker\n");
+                    mqtt_connected = 0;
+                }
+                continue;
+            }
+
+            //从环形缓冲区读取数据
+            pop(&data);
+            pthread_mutex_unlock(&mutex);
+
+            snprintf(payload, sizeof(payload),
+                        "{\"timestamp\": \"%s\", \"temperature\": %d.%d, \"humidity\": %d.%d, \"status\": \"%s\"}",
+                        data.timestamp,
+                        data.sample.temperature_integer,
+                        data.sample.temperature_decimal,
+                        data.sample.humidity_integer,
+                        data.sample.humidity_decimal,
+                        data.status);
+            
+            if(uploader_publish(payload) < 0)
+            {
+                mqtt_connected = 0;
+                fprintf(stderr, "Failed to publish data to server\n");
+            }
+        }
+        else
+        {
+            //尝试重新连接
+            if(uploader_reconnect())
+            {
+                fprintf(stderr, "Failed to reconnect to MQTT broker\n");
+                sleep(1);
+                continue;
+            }
+            mqtt_connected = 1;
+        }
+
     }
     return NULL;
 }
