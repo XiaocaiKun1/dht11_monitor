@@ -1,6 +1,7 @@
 #include "sensor.h"
 #include "store.h"
 #include "uploader.h"
+#include "config.h"
 #include <stdio.h>
 #include <unistd.h>
 #include <time.h>
@@ -101,8 +102,8 @@ static int is_full(void)
 static int init(void)
 {
     //先把路径和设备名都自己写进去
-    const char *device_path = "/dev/mydht11";
-    const char *store_path = "data.csv";
+    const char *device_path = SENSOR_DEVICE_PATH;
+    const char *store_path = DATA_FILE_PATH;
    
     //打开传感器设备
     if(sensor_open(device_path) < 0)

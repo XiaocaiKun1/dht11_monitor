@@ -1,12 +1,9 @@
-#include"uploader.h"
+#include "uploader.h"
+#include "config.h"
 #include <mosquitto.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define BROKER_HOST "192.168.137.146"
-#define BROKER_PORT 18883
-#define MQTT_TOPIC  "imx6ull/dht11"
 
 typedef struct publish_state {
     int connect_result;
@@ -82,7 +79,8 @@ int uploader_connect (void)
     int rc;
     gp_state->connect_result = -1;
     // 连接到 MQTT Broker
-    rc = mosquitto_connect(gp_mosq, BROKER_HOST, BROKER_PORT, 60);
+    rc = mosquitto_connect(
+        gp_mosq, MQTT_BROKER_HOST, MQTT_BROKER_PORT, 60);
     if (rc != MOSQ_ERR_SUCCESS) {
         fprintf(stderr, "mosquitto_connect: %s\n", mosquitto_strerror(rc));
         return -1;

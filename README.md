@@ -17,6 +17,7 @@ DHT11 → 字符设备 /dev/mydht11 → dht11_monitor → data.csv
 | [apps/sensor.c](apps/sensor.c) | 读取字符设备 |
 | [apps/store.c](apps/store.c) | 追加 CSV 记录 |
 | [apps/uploader.c](apps/uploader.c) | 连接 Broker、发布消息并按消息 ID 等待确认 |
+| [apps/config.h](apps/config.h) | MQTT Broker 地址、端口和 Topic 配置 |
 | [apps/mqtt_test.c](apps/mqtt_test.c) | 独立发布固定消息，验证 MQTT 链路 |
 | [senor/dht11_drv.c](senor/dht11_drv.c) | DHT11 字符设备驱动 |
 | [tests/dht11_test.c](tests/dht11_test.c) | 独立测试设备节点 |
@@ -53,7 +54,7 @@ adb shell 'insmod /tmp/dht11_drv.ko && ls -l /dev/mydht11'
 
 ## 上板验证
 
-在 [apps/uploader.c](apps/uploader.c) 中核对 `BROKER_HOST`、`BROKER_PORT` 和 `MQTT_TOPIC`。当前地址为联调环境中的 `192.168.137.75`，端口为 `18883`，主题为 `imx6ull/dht11`。Ubuntu 地址变更时，用 `ip -br -4 addr` 查看新地址，更新宏后重新构建。
+在 [apps/config.h](apps/config.h) 中核对 MQTT 地址、端口、Topic、设备节点路径和 CSV 路径。当前 Broker 地址为 `192.168.137.146`，端口为 `18883`，Topic 为 `imx6ull/dht11`，设备节点为 `/dev/mydht11`，CSV 路径为 `data.csv`。修改后重新构建。
 
 在 Ubuntu 的两个终端分别启动 Broker 和订阅。若已有 Broker 在板子可访问的地址上监听 `18883`，直接启动订阅即可。
 
