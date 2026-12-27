@@ -28,8 +28,9 @@ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 //以下队列函数由调用方持有 mutex 时调用
 static void push(const upload_data_t data);
 static int is_empty(void);
-static void pop(upload_data_t *data);
+static void pop(void);
 static int is_full(void);
+static upload_data_t get();
 
 //初始化函数
 static int init(void);
@@ -88,14 +89,19 @@ static int is_empty(void)
 {
     return (head == tail);
 }
-static void pop(upload_data_t *data)
+static void pop(void)
 {
-    *data = data_buffer[tail];
     tail = (tail + 1) % BUFFER_SIZE;
 }
 static int is_full(void)
 {
     return ((head + 1) % BUFFER_SIZE == tail);
+}
+
+static upload_data_t get()
+{
+    upload_data_t data = data_buffer[tail];
+    return data;
 }
 
 //初始化函数
@@ -244,7 +250,7 @@ static void *upload_thread(void *arg)
             }
 
             //从环形缓冲区读取数据
-            pop(&data);
+            data = get();
             pthread_mutex_unlock(&mutex);
 
             snprintf(payload, sizeof(payload),
@@ -261,6 +267,13 @@ static void *upload_thread(void *arg)
                 mqtt_connected = 0;
                 fprintf(stderr, "Failed to publish data to server\n");
             }
+            else
+            {
+                pthread_mutex_lock(&mutex);
+                pop();
+                pthread_mutex_unlock(&mutex);
+            }
+            
         }
         else
         {
