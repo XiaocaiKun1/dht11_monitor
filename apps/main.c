@@ -13,6 +13,7 @@
 #define BUFFER_SIZE 10
 
 typedef struct upload_data{
+    unsigned long sequence;
     char timestamp[20];
     struct sensor_sample sample;
     char status[16];
@@ -191,6 +192,7 @@ static void *sensor_thread(void *arg)
 
             //准备一条待上传记录
             upload_data_t data;
+            data.sequence = sequence;
             strncpy(data.timestamp, timestamp, sizeof(data.timestamp));
             data.sample = sample;
             strncpy(data.status, status, sizeof(data.status));
@@ -254,7 +256,8 @@ static void *upload_thread(void *arg)
             pthread_mutex_unlock(&mutex);
 
             snprintf(payload, sizeof(payload),
-                        "{\"timestamp\": \"%s\", \"temperature\": %d.%d, \"humidity\": %d.%d, \"status\": \"%s\"}",
+                        "{\"sequence\": %lu, \"timestamp\": \"%s\", \"temperature\": %d.%d, \"humidity\": %d.%d, \"status\": \"%s\"}",
+                        data.sequence,
                         data.timestamp,
                         data.sample.temperature_integer,
                         data.sample.temperature_decimal,
